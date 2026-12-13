@@ -26,7 +26,7 @@ env:
 
 jobs:
   build:
-    name: ${{ matrix.arch }}-${{ matrix.abi }}-${{ matrix.libc }}${{ matrix.multilib && '-multilib' || '' }}
+    name: ${{ matrix.arch }}-${{ matrix.abi }}-${{ matrix.libc }}${{ (matrix.multilib || matrix.multilib-generator) && '-multilib' || '' }}
     # Oldest hosted image, so the host binaries need no newer glibc than 2.35.
     runs-on: ubuntu-22.04
     timeout-minutes: 300
@@ -36,7 +36,9 @@ jobs:
         # Add a row per toolchain. libc is one of: musl, glibc, newlib.
         # multilib: true builds upstream's default set of arch/abi variants
         # (glibc and newlib only); arch and abi are then the defaults that
-        # apply when no -march/-mabi is given.
+        # apply when no -march/-mabi is given. multilib-generator instead
+        # builds exactly the listed variants (configure's
+        # --with-multilib-generator syntax, "arch-abi--" joined by ";").
         include:
           - arch: rv32ima
             abi: ilp32
@@ -48,6 +50,12 @@ jobs:
           - arch: rv64ima
             abi: lp64
             libc: glibc
+          # Bare-metal soft-float RV32 (e.g. PicoRV32 firmware): the variants
+          # its Makefiles use, without the compressed extension too.
+          - arch: rv32im
+            abi: ilp32
+            libc: newlib
+            multilib-generator: "rv32i-ilp32--;rv32ic-ilp32--;rv32im-ilp32--;rv32imc-ilp32--"
           # - arch: rv64gc
           #   abi: lp64d
           #   libc: glibc
@@ -60,6 +68,7 @@ jobs:
           ABI: ${{ matrix.abi }}
           LIBC: ${{ matrix.libc }}
           MULTILIB: ${{ matrix.multilib || false }}
+          MULTILIB_GENERATOR: ${{ matrix.multilib-generator || '' }}
         run: |
           case "$ARCH" in
             rv32*) XLEN=32 ;;
@@ -83,6 +92,12 @@ jobs:
             fi
             NAME="${NAME}-multilib"
             CONFIGURE_FLAGS="--enable-multilib"
+          elif [ -n "$MULTILIB_GENERATOR" ]; then
+            if [ "$LIBC" = musl ]; then
+              echo "::error::multilib is not supported for musl"; exit 1
+            fi
+            NAME="${NAME}-multilib"
+            CONFIGURE_FLAGS="--with-multilib-generator=${MULTILIB_GENERATOR}"
           fi
           {
             echo "xlen=${XLEN}"
@@ -148,7 +163,7 @@ jobs:
           XLEN: ${{ steps.names.outputs.xlen }}
           ARCH: ${{ matrix.arch }}
           LIBC: ${{ matrix.libc }}
-          MULTILIB: ${{ matrix.multilib || false }}
+          MULTILIB: ${{ (matrix.multilib || matrix.multilib-generator) && true || false }}
         run: |
           export PATH="$PREFIX/bin:$PATH"
           "$TUPLE-gcc" -v
